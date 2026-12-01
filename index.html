@@ -765,7 +765,7 @@ function sayWord(w,btn){
     speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(w);u.lang="en-US";u.rate=0.8;const v=voice();if(v)u.voice=v;
     let ok=false;u.onstart=()=>{ok=true;mark(true)};u.onend=()=>mark(false);
     u.onerror=()=>{mark(false);if(!ok)wordFail(w)};
-    speechSynthesis.speak(u);setTimeout(()=>{if(!ok){speechSynthesis.cancel();wordFail(w)}},2500);
+    setTimeout(()=>speechSynthesis.speak(u),120);setTimeout(()=>{if(!ok&&!speechSynthesis.speaking&&!speechSynthesis.pending){speechSynthesis.cancel();wordFail(w)}},6000);
   }else wordFail(w);
 }
 function wordFail(w){
@@ -812,20 +812,32 @@ function startTick(){stopTick();tick=setInterval(()=>{
   if(state!=="speaking"||boundaryOK)return;const c=chunks[ci];if(!c||c.start<0)return;
   const est=Math.min(c.start+((Date.now()-anchorAt)/(MS_PER_CHAR/rate)),c.start+c.text.length-1);hlAt(est)},90)}
 function stopTick(){if(tick){clearInterval(tick);tick=null}}
-function playNative(from){
-  const my=++runId;speechSynthesis.cancel();stopTick();
+function playNative(from,retry){
+  const my=++runId;try{speechSynthesis.cancel()}catch(e){}stopTick();
   if(!from){clearHL();chunks=buildChunks();boundaryOK=false}
-  let started=false;const v=voice();
-  for(let i=from||0;i<chunks.length;i++){
-    const c=chunks[i],u=new SpeechSynthesisUtterance(c.text);u.lang="en-US";u.rate=rate;if(v)u.voice=v;
-    u.onstart=()=>{if(my!==runId)return;started=true;$("#noAudio").hidden=true;ci=i;anchorAt=Date.now();if(c.start>=0)hlAt(c.start)};
-    u.onboundary=e=>{if(my!==runId||c.start<0)return;if(e.name&&e.name!=="word")return;if(e.charIndex>0)boundaryOK=true;hlAt(c.start+e.charIndex)};
-    if(i===chunks.length-1)u.onend=()=>{if(my!==runId)return;stopTick();if(hlIdx>=0&&words[hlIdx])words[hlIdx].el.classList.replace("on","rd");setState("idle")};
-    u.onerror=e=>{if(my!==runId)return;if(e.error==="interrupted"||e.error==="canceled")return;stopTick();setState("idle");if(!started)audioFail()};
-    speechSynthesis.speak(u);
-  }
-  setState("speaking");startTick();
-  setTimeout(()=>{if(my===runId&&!started&&state==="speaking"){speechSynthesis.cancel();audioFail()}},2500);
+  setState("speaking");
+  let started=false;
+  const fail=()=>{if(my!==runId||started||state!=="speaking")return;
+    if(!retry){playNative(from,true)}else{try{speechSynthesis.cancel()}catch(e){}audioFail()}};
+  const go=()=>{
+    if(my!==runId)return;const v=voice();
+    for(let i=from||0;i<chunks.length;i++){
+      const c=chunks[i],u=new SpeechSynthesisUtterance(c.text);u.lang="en-US";u.rate=rate;if(v)u.voice=v;
+      u.onstart=()=>{if(my!==runId)return;started=true;$("#noAudio").hidden=true;ci=i;anchorAt=Date.now();if(c.start>=0)hlAt(c.start)};
+      u.onboundary=e=>{if(my!==runId||c.start<0)return;if(e.name&&e.name!=="word")return;if(e.charIndex>0)boundaryOK=true;hlAt(c.start+e.charIndex)};
+      if(i===chunks.length-1)u.onend=()=>{if(my!==runId)return;stopTick();if(hlIdx>=0&&words[hlIdx])words[hlIdx].el.classList.replace("on","rd");setState("idle")};
+      u.onerror=e=>{if(my!==runId)return;if(e.error==="interrupted"||e.error==="canceled")return;if(!started)fail()};
+      speechSynthesis.speak(u);
+    }
+    startTick();
+    /* a voz do aparelho pode demorar alguns segundos para "acordar" (app instalado, primeira leitura) */
+    setTimeout(()=>{if(my!==runId||started||state!=="speaking")return;
+      if(speechSynthesis.speaking||speechSynthesis.pending){setTimeout(fail,7000)}else fail()},4500);
+  };
+  /* espera as vozes carregarem antes de falar (no app instalado elas chegam depois) */
+  if(!speechSynthesis.getVoices().length){let done=false;const fin=()=>{if(done)return;done=true;setTimeout(go,60)};
+    try{speechSynthesis.addEventListener("voiceschanged",fin,{once:true})}catch(e){}setTimeout(fin,1500)}
+  else setTimeout(go,150);
 }
 function audioFail(){
   runId++;stopTick();clearHL();setState("idle");
@@ -936,7 +948,7 @@ $("#today").textContent="Edição de "+fmt(LATEST)+" · notícias reais, inglês
 if(chat.day!==todayISO())chat={day:"",topic:"",msgs:[]};
 if(!list.length){cur=ALLLIST[0]}
 applyCats();
-if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>{}}
+if(window.speechSynthesis){try{speechSynthesis.getVoices();speechSynthesis.addEventListener("voiceschanged",()=>speechSynthesis.getVoices())}catch(e){}}
 (async()=>{try{if(!window.claude)return;sample=await claude.use("sample");tts=await claude.use("tts");dict=await claude.use("dictation");if(dict){$("#mic").hidden=false;dict.onFinal(({text})=>{const i=$("#cIn");i.value=(i.value+" "+text).trim()});dict.onState(({state})=>$("#mic").classList.toggle("rec",state==="listening"))}if(!$("#vChat").hidden)renderChat();{if(tts){tts.onLine(({id})=>ttsLine(id));if(tts.onPosition)tts.onPosition(({ms})=>ttsPos(ms))}}}catch(e){}})();
 }
 </script>
